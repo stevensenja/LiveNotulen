@@ -1,0 +1,58 @@
+name: Build APK
+
+on:
+  push:
+    paths: ['*.zip', '.github/workflows/build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          ZIP=$(ls *.zip | head -n 1)
+          rm -rf project && mkdir project
+          unzip -q "$ZIP" -d project
+          SETTINGS=$(find project -maxdepth 3 -name settings.gradle | head -n 1)
+          echo "PROJ=$(dirname "$SETTINGS")" >> $GITHUB_ENV
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Create permanent signing key (first run only)
+        run: |
+          if [ ! -f signing/release.keystore ]; then
+            mkdir -p signing
+            keytool -genkeypair -v -keystore signing/release.keystore -alias release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android123 -keypass android123 \
+              -dname "CN=Steven Senjaya, O=Personal, C=ID"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add signing/release.keystore
+            git commit -m "Add permanent signing key"
+            git push
+          fi
+
+      - name: Build APK
+        working-directory: ${{ env.PROJ }}
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/signing/release.keystore
+        run: gradle assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveNotulen-apk
+          path: ${{ env.PROJ }}/app/build/outputs/apk/release/*.apk
